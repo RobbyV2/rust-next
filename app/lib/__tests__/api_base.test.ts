@@ -1,5 +1,20 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveApiBase } from '../api'
+import { resolveApiBase, resolveApiOrigin } from '../api'
+
+describe('resolveApiOrigin', () => {
+  test('NEXT_PUBLIC_API_URL set, trailing slashes stripped', () => {
+    expect(resolveApiOrigin('https://x.com//', false)).toBe('https://x.com')
+  })
+
+  test('unset with window -> empty (same-origin)', () => {
+    expect(resolveApiOrigin(undefined, true)).toBe('')
+  })
+
+  test('unset without window -> host/port or defaults', () => {
+    expect(resolveApiOrigin(undefined, false, 'srv', '9000')).toBe('http://srv:9000')
+    expect(resolveApiOrigin(undefined, false)).toBe('http://127.0.0.1:3000')
+  })
+})
 
 describe('resolveApiBase', () => {
   test('NEXT_PUBLIC_API_URL set, trailing slashes stripped', () => {

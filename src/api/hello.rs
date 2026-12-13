@@ -1,12 +1,31 @@
 use axum::response::Json;
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
 
-use super::ApiResponse;
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HelloData {
+    pub status: String,
+    pub version: String,
+}
 
-#[utoipa::path(get, path = "/api/hello", responses((status = 200, body = ApiResponse)))]
-pub(crate) async fn handler() -> Json<ApiResponse> {
-    Json(ApiResponse {
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HelloResponse {
+    pub message: String,
+    pub data: HelloData,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/hello",
+    operation_id = "hello",
+    responses((status = 200, body = HelloResponse))
+)]
+pub(crate) async fn handler() -> Json<HelloResponse> {
+    Json(HelloResponse {
         message: "Hello from Rust API!".into(),
-        data: Some(json!({ "status": "success", "version": env!("CARGO_PKG_VERSION") })),
+        data: HelloData {
+            status: "success".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
     })
 }

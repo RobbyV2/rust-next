@@ -7,14 +7,20 @@
   "scripts": {
     "dev": "dotenvx run --convention=nextjs --quiet -- bash -c 'exec next dev -H \"${FRONTEND_HOST:-${HOST:-localhost}}\"'",
     "build": "dotenvx run --convention=nextjs --quiet -- next build",
+    "analyze": "dotenvx run --convention=nextjs --quiet -- next analyze",
     "start": "dotenvx run --convention=nextjs --quiet -- bash -c 'HOSTNAME=${FRONTEND_HOST:-${HOST:-0.0.0.0}} exec bun .next/standalone/server.js'",
     "test:ui": "bun test app",
+    "typecheck": "tsc --noEmit",
+    "gen:api": "cargo run --quiet --bin export_openapi | bunx openapi-typescript --output app/lib/api.gen.d.ts",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,mjs}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,mjs}\""
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
     "next": "^16.5.1",
+    "openapi-fetch": "^0.17.0",
+    "openapi-react-query": "^0.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2"
@@ -27,6 +33,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "^10.17.0",
+    "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.2",
     "tailwindcss": "^4.3.5",
     "typescript-eslint": "^8.75.0"
@@ -51,6 +58,9 @@
       "typescript": "npm:@typescript/typescript6@^6.0.2"
     },
     "ts-api-utils": {
+      "typescript": "npm:@typescript/typescript6@^6.0.2"
+    },
+    "openapi-typescript": {
       "typescript": "npm:@typescript/typescript6@^6.0.2"
     }
   }

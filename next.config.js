@@ -7,7 +7,7 @@ const nextConfig = {
   output: isGitHubPages ? 'export' : 'standalone',
   basePath: basePath || undefined,
   assetPrefix: basePath || undefined,
-  trailingSlash: true,
+  trailingSlash: isGitHubPages,
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
   images: {
     unoptimized: isGitHubPages,

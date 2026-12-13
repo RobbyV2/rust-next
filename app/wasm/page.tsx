@@ -1,13 +1,8 @@
 'use client'
 
+import Link from 'next/link'
 import { useState, useEffect } from 'react'
-import { getBasePath } from '../lib/basePath'
-
-type WasmModule = {
-  greet: (name: string) => string
-  add: (a: number, b: number) => number
-  default(path?: string): Promise<void>
-}
+import { loadWasm, type WasmModule } from '../lib/wasm'
 
 export default function WasmPage() {
   const [wasm, setWasm] = useState<WasmModule | null>(null)
@@ -17,24 +12,23 @@ export default function WasmPage() {
   const [sum, setSum] = useState<number | null>(null)
 
   useEffect(() => {
-    async function loadWasm() {
-      try {
-        const basePath = getBasePath()
-        const wasmModule = (await import(
-          /* webpackIgnore: true */ `${basePath}/wasm/rust_next_wasm.js`
-        )) as unknown as WasmModule
-
-        await wasmModule.default(`${basePath}/wasm/rust_next_wasm_bg.wasm`)
-        setWasm(wasmModule)
-      } catch (err) {
-        console.error('WASM load error:', err)
-        setError(`Failed to load WASM: ${err}`)
-      } finally {
-        setLoading(false)
-      }
-    }
+    let cancelled = false
 
     loadWasm()
+      .then(mod => {
+        if (!cancelled) setWasm(mod)
+      })
+      .catch(err => {
+        console.error('WASM load error:', err)
+        if (!cancelled) setError(`Failed to load WASM: ${err}`)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const handleGreet = () => {
@@ -99,9 +93,9 @@ export default function WasmPage() {
       </div>
 
       <div className="mt-8">
-        <a href="/" className="text-blue-600 hover:underline text-sm">
+        <Link href="/" className="text-blue-600 hover:underline text-sm">
           &larr; Back to Home
-        </a>
+        </Link>
       </div>
     </main>
   )

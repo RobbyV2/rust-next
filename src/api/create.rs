@@ -1,32 +1,38 @@
-use axum::{http::StatusCode, response::Json};
-use serde::Deserialize;
-use serde_json::json;
+use axum::response::Json;
+use rust_next_shared::CreatePayload;
+use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::ApiResponse;
+use super::{ErrorResponse, extract::ValidatedJson};
 
-#[derive(Debug, Deserialize, ToSchema)]
-pub(crate) struct Payload {
-    name: String,
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreatedItem {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreateResponse {
+    pub message: String,
+    pub data: CreatedItem,
 }
 
 #[utoipa::path(
     post,
     path = "/api/create",
-    request_body = Payload,
+    operation_id = "create",
+    request_body = CreatePayload,
     responses(
-        (status = 200, body = ApiResponse),
-        (status = 400, description = "Empty name")
+        (status = 200, body = CreateResponse),
+        (status = 400, description = "Invalid payload", body = ErrorResponse)
     )
 )]
 pub(crate) async fn handler(
-    Json(Payload { name }): Json<Payload>,
-) -> Result<Json<ApiResponse>, StatusCode> {
-    if name.trim().is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    Ok(Json(ApiResponse {
+    ValidatedJson(CreatePayload { name }): ValidatedJson<CreatePayload>,
+) -> Json<CreateResponse> {
+    let name = name.trim().to_string();
+    Json(CreateResponse {
         message: format!("Created: {name}"),
-        data: Some(json!({ "id": 1, "name": name })),
-    }))
+        data: CreatedItem { id: 1, name },
+    })
 }

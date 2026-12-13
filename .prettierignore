@@ -22,4 +22,6 @@ yarn.lock
 # Generated files
 next-env.d.ts
 *.tsbuildinfo
+app/lib/*.gen.d.ts
+
 

@@ -1,25 +1,15 @@
 'use client'
 
-import { useState } from 'react'
-import { hello, type HelloResponse } from './lib/api'
+import Link from 'next/link'
+import { $api } from './lib/api'
 
 export default function Home() {
-  const [response, setResponse] = useState<HelloResponse | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const handleClick = async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await hello()
-      setResponse(result)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred')
-    } finally {
-      setLoading(false)
-    }
-  }
+  const { data, isFetching, isError, error, refetch } = $api.useQuery(
+    'get',
+    '/api/hello',
+    {},
+    { enabled: false }
+  )
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100">
@@ -31,31 +21,31 @@ export default function Home() {
         </p>
 
         <button
-          onClick={handleClick}
-          disabled={loading}
+          onClick={() => refetch()}
+          disabled={isFetching}
           className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
         >
-          {loading ? 'Loading...' : 'Call Rust API'}
+          {isFetching ? 'Loading...' : 'Call Rust API'}
         </button>
 
-        {response && (
+        {data && (
           <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
             <p className="text-green-800 font-medium">Response from Rust:</p>
-            <p className="text-green-700 mt-2">{response.message}</p>
+            <p className="text-green-700 mt-2">{data.message}</p>
           </div>
         )}
 
-        {error && (
+        {isError && (
           <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg">
             <p className="text-red-800 font-medium">Error:</p>
-            <p className="text-red-700 mt-2">{error}</p>
+            <p className="text-red-700 mt-2">{String(error)}</p>
           </div>
         )}
 
         <div className="mt-6 text-center">
-          <a href="/wasm/" className="text-blue-600 hover:underline text-sm">
+          <Link href="/wasm" className="text-blue-600 hover:underline text-sm">
             WASM Demo &rarr;
-          </a>
+          </Link>
         </div>
       </div>
     </div>

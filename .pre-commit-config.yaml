@@ -1,6 +1,14 @@
 repos:
   - repo: local
     hooks:
+      # Block committing local env files or private keys
+      - id: block-env-and-keys
+        name: block .env and private key files
+        entry: bash -c 'echo "Refusing to commit sensitive file:" "$@"; exit 1' --
+        language: system
+        files: '(^|/)\.env(\..+)?$|\.(pem|key)$'
+        exclude: '(^|/)\.env\.example$'
+
       # Rust formatting
       - id: cargo-fmt
         name: cargo fmt
@@ -9,12 +17,20 @@ repos:
         types: [rust]
         pass_filenames: true
 
-      # Rust linting
+      # Rust workspace linting
       - id: cargo-clippy
         name: cargo clippy
-        entry: cargo clippy --all-targets --all-features -- -D warnings
+        entry: cargo clippy --workspace --all-targets -- -D warnings
         language: system
         types: [rust]
+        pass_filenames: false
+
+      # Keep OpenAPI -> TypeScript types in sync when Rust API files change
+      - id: openapi-ts-sync
+        name: sync OpenAPI TypeScript types
+        entry: bun run gen:api
+        language: system
+        files: '^src/api/.*\.rs$'
         pass_filenames: false
 
       # TOML formatting
@@ -23,6 +39,14 @@ repos:
         entry: taplo fmt
         language: system
         types: [toml]
+        pass_filenames: false
+
+      # TypeScript typecheck
+      - id: typecheck
+        name: tsc --noEmit
+        entry: bun run typecheck
+        language: system
+        types_or: [ts, tsx]
         pass_filenames: false
 
       # TypeScript/JavaScript linting
@@ -39,5 +63,13 @@ repos:
         entry: bunx prettier --write
         language: system
         types_or: [javascript, jsx, ts, tsx, json, markdown]
+        exclude: '^app/lib/.*\.gen\.d\.ts$'
         pass_filenames: true
 
+      # Fast frontend unit tests
+      - id: test-ui
+        name: bun test (ui)
+        entry: bun run test:ui
+        language: system
+        files: '^app/.*\.(ts|tsx)$'
+        pass_filenames: false

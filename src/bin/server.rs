@@ -1,70 +1,65 @@
 use std::net::SocketAddr;
 
-use axum::http::{HeaderName, Method, header};
 use clap::Parser;
-use rust_next::config::{AppConfig, AppMode, CliOverrides};
+use rust_next::config::{AppConfig, CliOverrides, LogFormat, RuntimeMode};
 use rust_next::server::build_router;
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use rust_next::state::AppState;
 use tracing::info;
+
+fn init_tracing(format: LogFormat) {
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    match format {
+        LogFormat::Json => {
+            tracing_subscriber::fmt()
+                .json()
+                .with_env_filter(filter)
+                .init();
+        }
+        LogFormat::Pretty => {
+            tracing_subscriber::fmt().with_env_filter(filter).init();
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let _ = dotenvy::from_filename(".env.local");
     let _ = dotenvy::dotenv();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
-
     let cli = CliOverrides::parse();
     let config = AppConfig::load(&cli)?;
+    init_tracing(config.log_format);
 
-    // DB integration point: initialize your database pool here
-    // e.g. let pool = sqlx::PgPool::connect(config.database_url.as_deref().unwrap_or("...")).await?;
-    // Then pass it as shared state: build_router(proxy_url.as_deref()).with_state(pool)
+    // Plug-and-play integration point: swap in any DataStore (Postgres/SQLx, SQLite,
+    // MongoDB, Redis, SpacetimeDB, etc.) and AuthProvider (JWT, sessions, Clerk, etc.):
+    //
+    //   let state = AppState::default()
+    //       .with_store(my_store)
+    //       .with_auth(my_auth_provider);
+    let state = AppState::default();
 
-    let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::mirror_request())
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::PATCH,
-            Method::OPTIONS,
-        ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::AUTHORIZATION,
-            header::ACCEPT,
-            header::UPGRADE,
-            header::CONNECTION,
-            HeaderName::from_static("sec-websocket-key"),
-            HeaderName::from_static("sec-websocket-version"),
-            HeaderName::from_static("sec-websocket-protocol"),
-        ])
-        .allow_credentials(true);
-
-    let proxy_url = config.proxy_url();
-    let app = build_router(proxy_url.as_deref(), &config).layer(cors);
+    let app = build_router(&config, state)?;
 
     let addr = config.addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
 
-    let mode_label = match config.app_mode {
-        AppMode::Full => "full (proxy to frontend)",
-        AppMode::ApiOnly => "api-only",
-    };
-
-    info!("Starting rust-next server [mode: {mode_label}]");
-    info!("Listening on http://{addr}");
-
-    if let Some(ref url) = proxy_url {
-        info!("Proxying frontend requests to {url}");
+    match &config.mode {
+        #[cfg(feature = "embed-frontend")]
+        RuntimeMode::Full { .. } => {
+            info!("Starting rust-next server [mode: single-binary embedded frontend]");
+        }
+        #[cfg(not(feature = "embed-frontend"))]
+        RuntimeMode::Full { proxy_target } => {
+            info!("Starting rust-next server [mode: full]");
+            info!("Proxying frontend requests to {}", proxy_target.as_str());
+        }
+        RuntimeMode::ApiOnly => {
+            info!("Starting rust-next server [mode: api-only]");
+        }
     }
 
+    info!("Listening on http://{addr}");
     info!(
         "Rate limiting: {} req/s, burst {}",
         config.rate_limit_per_second, config.rate_limit_burst

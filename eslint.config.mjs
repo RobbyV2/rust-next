@@ -8,6 +8,7 @@ export default defineConfig(eslint.configs.recommended, tseslint.configs.recomme
     'node_modules/**',
     'target/**',
     'public/wasm/**',
+    'app/lib/*.gen.d.ts',
     'out/**',
     '*.config.js',
     '*.config.mjs',

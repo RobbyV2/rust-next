@@ -1,28 +1,46 @@
 use axum::response::Json;
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
 
-use super::ApiResponse;
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EnvData {
+    pub app_mode: String,
+    pub host: String,
+    pub server_port: String,
+    pub rust_log: String,
+    pub secret_key_configured: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EnvResponse {
+    pub message: String,
+    pub data: EnvData,
+}
 
 fn env(key: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| "not set".into())
 }
 
-#[utoipa::path(get, path = "/api/env", responses((status = 200, body = ApiResponse)))]
-pub(crate) async fn handler() -> Json<ApiResponse> {
-    let secret = env("SECRET_KEY");
-    let secret_status = match secret.as_str() {
-        "not set" => "Not set".into(),
-        s => format!("Set ({}...)", &s[..s.len().min(3)]),
-    };
+/// Development-only diagnostics endpoint (not compiled into release builds).
+#[utoipa::path(
+    get,
+    path = "/api/env",
+    operation_id = "env",
+    responses((status = 200, body = EnvResponse))
+)]
+pub(crate) async fn handler() -> Json<EnvResponse> {
+    let secret_key_configured = std::env::var("SECRET_KEY")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
 
-    Json(ApiResponse {
+    Json(EnvResponse {
         message: "Environment variables from Rust".into(),
-        data: Some(json!({
-            "APP_MODE": env("APP_MODE"),
-            "HOST": env("HOST"),
-            "SERVER_PORT": env("SERVER_PORT"),
-            "RUST_LOG": env("RUST_LOG"),
-            "SECRET_KEY": secret_status,
-        })),
+        data: EnvData {
+            app_mode: env("APP_MODE"),
+            host: env("HOST"),
+            server_port: env("SERVER_PORT"),
+            rust_log: env("RUST_LOG"),
+            secret_key_configured,
+        },
     })
 }

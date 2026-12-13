@@ -7,11 +7,45 @@ import "./run.just"
 default:
   just --list
 
-# Install all dependencies
+# One-shot project onboarding (deps, .env.local, hooks, WASM, API types)
+setup:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  cd "{{ROOT}}"
+  bun install
+  if [ ! -f .env.local ] && [ -f .env.example ]; then
+    cp .env.example .env.local
+    echo "Created .env.local from .env.example"
+  fi
+  if command -v pre-commit >/dev/null 2>&1; then
+    pre-commit install
+  fi
+  just src gen-types
+
+# Install project dependencies and CLI tools
 install:
   cd {{ROOT}} && bun install
   cargo install taplo-cli
   cargo install wasm-pack
+
+# Check required & optional toolchain versions
+doctor:
+  #!/usr/bin/env bash
+  for tool in rustc cargo bun wasm-pack just taplo pre-commit docker; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      printf "✓ %-12s %s\n" "$tool" "$("$tool" --version 2>&1 | head -n 1)"
+    else
+      printf "✗ %-12s not installed\n" "$tool"
+    fi
+  done
+
+# Install git pre-commit hooks
+hooks-install:
+  cd {{ROOT}} && pre-commit install
+
+# Run all pre-commit hooks on all files
+hooks-run:
+  cd {{ROOT}} && pre-commit run --all-files
 
 # Amend no edit
 amend:

@@ -2,10 +2,34 @@ services:
   app:
     build: .
     ports:
-      - "3000:3000"
+      - '3000:3000'
     environment:
       - APP_MODE=full
       - HOST=0.0.0.0
       - SERVER_PORT=3000
       - PORT=3001
     restart: unless-stopped
+
+  # Optional plug-and-play local backing services (not started by default):
+  #   docker compose --profile postgres up
+  #   docker compose --profile redis up
+  postgres:
+    image: postgres:17-alpine
+    profiles: ['postgres']
+    environment:
+      - POSTGRES_USER=app
+      - POSTGRES_PASSWORD=app
+      - POSTGRES_DB=app
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    profiles: ['redis']
+    ports:
+      - '6379:6379'
+
+volumes:
+  pgdata:

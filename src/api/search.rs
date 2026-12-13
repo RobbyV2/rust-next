@@ -1,30 +1,45 @@
 use axum::{extract::Query, http::StatusCode, response::Json};
-use serde::Deserialize;
-use serde_json::json;
-use utoipa::{IntoParams, ToSchema};
+use rust_next_shared::{SearchParams, Validate};
+use serde::Serialize;
+use utoipa::ToSchema;
 
-use super::ApiResponse;
+use super::ErrorResponse;
 
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
-pub(crate) struct Params {
-    q: Option<String>,
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SearchData {
+    pub query: String,
+    pub results: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SearchResponse {
+    pub message: String,
+    pub data: SearchData,
 }
 
 #[utoipa::path(
     get,
     path = "/api/search",
-    params(Params),
+    operation_id = "search",
+    params(("q" = Option<String>, Query, description = "Search query")),
     responses(
-        (status = 200, body = ApiResponse),
-        (status = 400, description = "Missing or empty query parameter")
+        (status = 200, body = SearchResponse),
+        (status = 400, description = "Missing or empty query parameter", body = ErrorResponse)
     )
 )]
 pub(crate) async fn handler(
-    Query(Params { q }): Query<Params>,
-) -> Result<Json<ApiResponse>, StatusCode> {
-    let query = q.filter(|s| !s.is_empty()).ok_or(StatusCode::BAD_REQUEST)?;
-    Ok(Json(ApiResponse {
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, Json<ErrorResponse>)> {
+    params
+        .validate()
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))?;
+    let query = params.q.unwrap_or_default().trim().to_string();
+
+    Ok(Json(SearchResponse {
         message: format!("Search results for: {query}"),
-        data: Some(json!({ "query": query, "results": [] })),
+        data: SearchData {
+            query,
+            results: Vec::new(),
+        },
     }))
 }
