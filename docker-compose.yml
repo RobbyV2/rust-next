@@ -3,6 +3,8 @@ services:
     build: .
     ports:
       - '3000:3000'
+      # HTTP/3 (QUIC) for images built with CARGO_FEATURES=http3 and TLS_CERT/TLS_KEY set
+      - '3000:3000/udp'
     environment:
       - APP_MODE=full
       - HOST=0.0.0.0

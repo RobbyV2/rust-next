@@ -1,9 +1,7 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use anyhow::{Context, ensure};
-use axum::extract::ConnectInfo;
-use axum::http::{HeaderMap, Request};
-use tower_governor::{GovernorError, key_extractor::KeyExtractor};
+use axum::http::HeaderMap;
 
 /// An IPv4 or IPv6 CIDR network block (e.g. `10.0.0.0/8`, `127.0.0.1/32`, `::1/128`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,10 +75,8 @@ pub enum TrustedProxies {
 }
 
 impl TrustedProxies {
-    pub fn from_env(raw: Option<&str>) -> anyhow::Result<Self> {
-        let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-            return Ok(Self::None);
-        };
+    /// Parses `TRUSTED_PROXIES`: comma-separated IPs/CIDRs (empty means trust none).
+    pub fn parse(raw: &str) -> anyhow::Result<Self> {
         let cidrs: Vec<Cidr> = raw
             .split(',')
             .map(str::trim)
@@ -140,35 +136,6 @@ fn header_ip(headers: &HeaderMap, name: &str) -> Option<IpAddr> {
         .and_then(|s| s.parse::<IpAddr>().ok())
 }
 
-/// `tower_governor` key extractor that resolves the real client IP beneath
-/// configured [`TrustedProxies`], falling back to the TCP peer IP.
-#[derive(Debug, Clone)]
-pub struct ClientIpKeyExtractor {
-    trusted_proxies: TrustedProxies,
-}
-
-impl ClientIpKeyExtractor {
-    pub fn new(trusted_proxies: TrustedProxies) -> Self {
-        Self { trusted_proxies }
-    }
-}
-
-impl KeyExtractor for ClientIpKeyExtractor {
-    type Key = IpAddr;
-
-    fn extract<T>(&self, req: &Request<T>) -> Result<Self::Key, GovernorError> {
-        let peer_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip())
-            .ok_or(GovernorError::UnableToExtractKey)?;
-
-        Ok(self
-            .trusted_proxies
-            .resolve_client_ip(peer_ip, req.headers()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
@@ -201,7 +168,7 @@ mod tests {
 
     #[test]
     fn untrusted_peer_cannot_spoof_even_when_proxies_configured() {
-        let policy = TrustedProxies::from_env(Some("10.0.0.0/8, 127.0.0.1")).expect("cidrs");
+        let policy = TrustedProxies::parse("10.0.0.0/8, 127.0.0.1").expect("cidrs");
         let attacker = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9));
         let headers = headers_with(&[("x-forwarded-for", "1.1.1.1")]);
         assert_eq!(policy.resolve_client_ip(attacker, &headers), attacker);
@@ -209,7 +176,7 @@ mod tests {
 
     #[test]
     fn trusted_proxy_extracts_rightmost_untrusted_hop() {
-        let policy = TrustedProxies::from_env(Some("10.0.0.0/8, 172.16.0.0/12")).expect("cidrs");
+        let policy = TrustedProxies::parse("10.0.0.0/8, 172.16.0.0/12").expect("cidrs");
         let proxy_peer = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5));
         let headers = headers_with(&[("x-forwarded-for", "9.9.9.9, 198.51.100.42, 172.16.0.10")]);
         assert_eq!(
@@ -220,7 +187,7 @@ mod tests {
 
     #[test]
     fn trusted_proxy_prefers_cf_connecting_ip() {
-        let policy = TrustedProxies::from_env(Some("127.0.0.1")).expect("cidrs");
+        let policy = TrustedProxies::parse("127.0.0.1").expect("cidrs");
         let proxy_peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let headers = headers_with(&[
             ("cf-connecting-ip", "203.0.113.77"),

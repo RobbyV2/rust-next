@@ -23,5 +23,9 @@ yarn.lock
 next-env.d.ts
 *.tsbuildinfo
 app/lib/*.gen.d.ts
+app/lib/proto
 
 
+
+# OpenAPI contract (byte-compared by a Rust test)
+crates/api/openapi.json

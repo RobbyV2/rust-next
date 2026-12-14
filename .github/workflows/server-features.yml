@@ -1,0 +1,40 @@
+name: Server features
+
+# The opt-in transports (h2c, HTTPS, HTTP/3) build rustls/aws-lc-rs, quinn and h3, so they get their
+# own workflow that only runs when the server or the dependency set changes, keeping them out of
+# the critical path of every CI run.
+on:
+  push:
+    branches: [main]
+    paths: ['crates/server/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/server-features.yml']
+  pull_request:
+    paths: ['crates/server/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/server-features.yml']
+
+concurrency:
+  group: server-features-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
+
+jobs:
+  features:
+    name: Rust · http2, tls, http3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --locked -p rust-next-server --all-targets --features http2,http3 -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p rust-next-server --features http2,http3

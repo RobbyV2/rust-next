@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package rustnext.v1;
+
+// Example ConnectRPC service. Served by the Rust server under /rpc (Connect, gRPC and gRPC-Web),
+// called from the browser through the generated TypeScript client.
+service GreetService {
+  // Greets a person, using the same domain logic (`rust_next_shared`) as `GET /api/greet/{name}`
+  // and the browser WASM module.
+  rpc Greet(GreetRequest) returns (GreetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message GreetRequest {
+  string name = 1;
+}
+
+message GreetResponse {
+  string message = 1;
+}

@@ -1,0 +1,65 @@
+[package]
+name = "rust-next-server"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Embeds the Next.js static export (`out/`) into the binary for single-binary deploys,
+# with Brotli for the embedded assets.
+embed-frontend = [
+  "dep:rust-embed",
+  "dep:mime_guess",
+  "tower-http/compression-br",
+]
+# HTTP/2 cleartext (h2c) on the plain listener, needed by native gRPC clients. Connect and
+# gRPC-Web (browsers, `buf curl`, Connect clients) work over HTTP/1.1 without it. Off by default:
+# `h2` sits on the critical path of every cold build.
+http2 = ["axum/http2"]
+# HTTPS when TLS_CERT/TLS_KEY are set: rustls (aws-lc-rs, post-quantum key exchange),
+# HTTP/1.1 + HTTP/2 via ALPN.
+tls = [
+  "dep:rustls",
+  "dep:tokio-rustls",
+  "dep:tower",
+  "hyper/server",
+  "hyper-util/server-auto",
+  "hyper-util/server-graceful",
+]
+# HTTP/3 over QUIC (quinn + h3) on the same port, advertised via Alt-Svc. Implies `tls`.
+http3 = [
+  "tls",
+  "dep:bytes",
+  "dep:h3",
+  "dep:h3-quinn",
+  "dep:http-body-util",
+  "dep:quinn",
+]
+
+[dependencies]
+rust-next-api.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+bytes = { workspace = true, optional = true }
+clap.workspace = true
+dotenvy.workspace = true
+h3 = { workspace = true, optional = true }
+h3-quinn = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper.workspace = true
+hyper-util.workspace = true
+mime_guess = { workspace = true, optional = true }
+quinn = { workspace = true, optional = true }
+rust-embed = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio.workspace = true
+tokio-rustls = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

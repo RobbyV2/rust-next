@@ -1,0 +1,11 @@
+# Buf workspace: schemas live in proto/. `just src proto-check` runs lint, format and breaking
+# checks; `just src gen` regenerates the committed Rust and TypeScript code.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

@@ -1,7 +1,9 @@
 'use client'
 
+import { useQuery } from '@connectrpc/connect-query'
 import Link from 'next/link'
 import { $api } from './lib/api'
+import { GreetService } from './lib/rpc'
 
 export default function Home() {
   const { data, isFetching, isError, error, refetch } = $api.useQuery(
@@ -10,6 +12,7 @@ export default function Home() {
     {},
     { enabled: false }
   )
+  const rpc = useQuery(GreetService.method.greet, { name: 'Next.js' }, { enabled: false })
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100">
@@ -35,6 +38,28 @@ export default function Home() {
           </div>
         )}
 
+        <button
+          onClick={() => rpc.refetch()}
+          disabled={rpc.isFetching}
+          className="mt-3 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+        >
+          {rpc.isFetching ? 'Loading...' : 'Call Rust RPC (protobuf)'}
+        </button>
+
+        {rpc.data && (
+          <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+            <p className="text-green-800 font-medium">ConnectRPC response:</p>
+            <p className="text-green-700 mt-2">{rpc.data.message}</p>
+          </div>
+        )}
+
+        {rpc.isError && (
+          <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+            <p className="text-red-800 font-medium">RPC error:</p>
+            <p className="text-red-700 mt-2">{String(rpc.error)}</p>
+          </div>
+        )}
+
         {isError && (
           <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg">
             <p className="text-red-800 font-medium">Error:</p>
@@ -42,9 +67,12 @@ export default function Home() {
           </div>
         )}
 
-        <div className="mt-6 text-center">
+        <div className="mt-6 flex justify-center gap-6">
           <Link href="/wasm" className="text-blue-600 hover:underline text-sm">
             WASM Demo &rarr;
+          </Link>
+          <Link href="/docs" className="text-blue-600 hover:underline text-sm">
+            API Docs &rarr;
           </Link>
         </div>
       </div>

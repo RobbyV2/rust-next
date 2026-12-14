@@ -1,11 +1,17 @@
 use rust_next_shared::{CreatePayload, Validate, format_greeting};
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+extern "C" {
+    /// `console.info`, bound directly instead of through `web-sys`/`console_log`.
+    #[wasm_bindgen(js_namespace = console, js_name = info)]
+    fn console_info(message: &str);
+}
+
 #[wasm_bindgen(start)]
 pub fn init_panic_hook() {
     console_error_panic_hook::set_once();
-    let _ = console_log::init_with_level(log::Level::Debug);
-    log::info!("WASM module initialized");
+    console_info("WASM module initialized");
 }
 
 #[wasm_bindgen]

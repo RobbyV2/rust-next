@@ -14,7 +14,7 @@ const nextConfig = {
   },
 }
 
-// `rewrites()` is incompatible with `output: 'export'`, so skip the api-only proxy
+// `rewrites()` is incompatible with `output: 'export'`, so skip the api-only `/api` + `/rpc` proxy
 // rewrite entirely when building a static export.
 if (!isGitHubPages && appMode === 'api-only') {
   const serverPort = process.env.SERVER_PORT || '3000'
@@ -23,7 +23,10 @@ if (!isGitHubPages && appMode === 'api-only') {
   nextConfig.rewrites = async () => ({
     beforeFiles: [],
     afterFiles: [],
-    fallback: [{ source: '/api/:path*', destination: `${apiUrl}/api/:path*` }],
+    fallback: [
+      { source: '/api/:path*', destination: `${apiUrl}/api/:path*` },
+      { source: '/rpc/:path*', destination: `${apiUrl}/rpc/:path*` },
+    ],
   })
 }
 

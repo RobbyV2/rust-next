@@ -1,3 +1,6 @@
+//! HTTP API: handlers, DTOs, the OpenAPI contract (`openapi.json`), ConnectRPC services
+//! ([`rpc`]) and the plug-and-play ports ([`ports::store::DataStore`], [`ports::auth::AuthProvider`]).
+
 pub(crate) mod create;
 #[cfg(debug_assertions)]
 pub(crate) mod env;
@@ -6,7 +9,10 @@ pub(crate) mod greet;
 pub(crate) mod health;
 pub(crate) mod hello;
 pub mod openapi;
+pub mod ports;
+pub mod rpc;
 pub(crate) mod search;
+pub mod state;
 
 use axum::{
     Router,
@@ -15,13 +21,14 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::state::AppState;
+pub use crate::state::AppState;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorResponse {
     pub error: String,
 }
 
+/// All `/api/*` routes (mount under `/api`).
 pub fn routes(swagger_ui: bool) -> Router<AppState> {
     let router = Router::new()
         .route("/health", get(health::health))

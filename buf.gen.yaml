@@ -1,0 +1,25 @@
+# Generated code is committed (like crates/api/openapi.json), so builds never run protoc or a
+# build script; `just src check-gen` and CI fail if it drifts from proto/.
+version: v2
+clean: true
+# Rust plugins are pinned binaries installed by `just src proto-tools`; protoc-gen-es comes from
+# node_modules (run through `bun run gen:proto`, which puts it on PATH).
+plugins:
+  # Rust messages (buffa) + ConnectRPC service stubs (connect-rust), assembled into mod.rs trees.
+  - local: .tools/bin/protoc-gen-buffa
+    out: crates/proto/src/gen/buffa
+    opt: [views=true, json=true]
+  - local: .tools/bin/protoc-gen-buffa-packaging
+    out: crates/proto/src/gen/buffa
+    strategy: all
+  - local: .tools/bin/protoc-gen-connect-rust
+    out: crates/proto/src/gen/connect
+    opt: [buffa_module=crate::proto]
+  - local: .tools/bin/protoc-gen-buffa-packaging
+    out: crates/proto/src/gen/connect
+    strategy: all
+    opt: [filter=services]
+  # TypeScript messages + service descriptors (protobuf-es v2; Connect clients use them directly).
+  - local: protoc-gen-es
+    out: app/lib/proto
+    opt: [target=ts]

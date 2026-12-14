@@ -54,3 +54,9 @@ i.txt
 
 # WASM build output
 /public/wasm/
+
+# Pinned tool binaries (just src proto-tools)
+/.tools/
+
+# Local TLS certificates (just src dev-cert)
+/.certs/

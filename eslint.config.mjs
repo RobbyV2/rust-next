@@ -9,6 +9,7 @@ export default defineConfig(eslint.configs.recommended, tseslint.configs.recomme
     'target/**',
     'public/wasm/**',
     'app/lib/*.gen.d.ts',
+    'app/lib/proto/**',
     'out/**',
     '*.config.js',
     '*.config.mjs',

@@ -1,54 +1,106 @@
 # syntax=docker/dockerfile:1.7
 
+# The server, WASM and Next.js stages are independent, so BuildKit builds them in parallel.
+# Tools are pinned prebuilt binaries verified by checksum (no `cargo install`, no `curl | sh`),
+# and cargo/bun caches live in cache mounts so warm rebuilds only recompile what changed.
+
 ARG BUN_VERSION=1.4.5
 ARG WASM_PACK_VERSION=0.15.1
+ARG WASM_BINDGEN_VERSION=0.2.130
+# `dist`: fat LTO + 1 codegen unit (max throughput). `release`: thin LTO, about half the build time.
+ARG CARGO_PROFILE=dist
+# Extra server features: `http2` (h2c for native gRPC), `tls` (HTTPS), `http3` (HTTPS + QUIC).
+ARG CARGO_FEATURES=
 
-# Stage 1: Prepare Rust toolchain + cargo-chef + wasm-pack (no curl|sh)
-FROM rust:slim-trixie AS chef
+FROM rust:slim-trixie AS rust
+WORKDIR /app
+ENV CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always
+
+# ---- Download and unpack every crate once, so the parallel server and WASM builds below only
+# read the shared registry cache (two cargo processes unpacking into it at once collide).
+FROM rust AS deps
+RUN --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=Cargo.lock \
+    --mount=type=bind,source=crates,target=crates \
+    --mount=type=bind,source=wasm,target=wasm \
+    --mount=type=cache,id=rust-next-cargo-registry,target=/usr/local/cargo/registry \
+    cargo metadata --locked --format-version 1 >/dev/null && touch /deps.ok
+
+# ---- Server binary
+FROM rust AS server
+ARG CARGO_PROFILE
+ARG CARGO_FEATURES
+RUN --mount=type=bind,from=deps,source=/deps.ok,target=/tmp/deps.ok \
+    --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=Cargo.lock \
+    --mount=type=bind,source=crates,target=crates \
+    --mount=type=bind,source=wasm,target=wasm \
+    --mount=type=cache,id=rust-next-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=rust-next-server-target,target=/app/target \
+    cargo build --locked --profile "${CARGO_PROFILE}" -p rust-next-server --bin server \
+      --features "${CARGO_FEATURES}" \
+    && cp "target/${CARGO_PROFILE}/server" /usr/local/bin/server
+
+# ---- WASM toolchain: prebuilt wasm-pack and wasm-bindgen per architecture, checksum-verified.
+# wasm-bindgen must match the version in Cargo.lock (wasm-pack downloads one at build time otherwise).
+FROM scratch AS wasm-tools-amd64
 ARG WASM_PACK_VERSION
+ARG WASM_BINDGEN_VERSION
+ADD --checksum=sha256:410101009739b9d01c7d5affaaad6e9c9a24b4cba6791a4805db8e89b9bf7af2 \
+    https://github.com/wasm-bindgen/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz /wasm-pack.tar.gz
+ADD --checksum=sha256:9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f \
+    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz /wasm-bindgen.tar.gz
+
+FROM scratch AS wasm-tools-arm64
+ARG WASM_PACK_VERSION
+ARG WASM_BINDGEN_VERSION
+ADD --checksum=sha256:7004853c7925ae1984033b5f25866ec604bbc921ef956d5e6c5595bc5af6d30c \
+    https://github.com/wasm-bindgen/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-aarch64-unknown-linux-musl.tar.gz /wasm-pack.tar.gz
+ADD --checksum=sha256:99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d \
+    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-aarch64-unknown-linux-musl.tar.gz /wasm-bindgen.tar.gz
+
+FROM wasm-tools-${TARGETARCH} AS wasm-tools
+
+# ---- WASM module. `--no-opt` skips wasm-opt, which wasm-pack would fetch as a ~120 MB binaryen
+# download on every cold build to shave ~12 KB off this module; `just src build-wasm` still runs it.
+FROM rust AS wasm
 RUN rustup target add wasm32-unknown-unknown
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo install --locked cargo-chef \
-    && cargo install --locked wasm-pack --version "${WASM_PACK_VERSION}"
+RUN --mount=type=bind,from=wasm-tools,target=/tmp/tools \
+    tar -xzf /tmp/tools/wasm-pack.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/wasm-pack' \
+    && tar -xzf /tmp/tools/wasm-bindgen.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/wasm-bindgen'
+RUN --mount=type=bind,from=deps,source=/deps.ok,target=/tmp/deps.ok \
+    --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=Cargo.lock \
+    --mount=type=bind,source=crates,target=crates \
+    --mount=type=bind,source=wasm,target=wasm,rw \
+    --mount=type=cache,id=rust-next-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=rust-next-wasm-target,target=/app/target \
+    wasm-pack build wasm --target web --out-dir /out/wasm --release --no-opt
+
+# ---- Next.js standalone build (loads WASM at runtime, so it does not wait for the stage above)
+FROM oven/bun:${BUN_VERSION} AS web
 WORKDIR /app
-
-# Stage 2: Generate dependency recipe from workspace
-FROM chef AS planner
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
-
-# Stage 3: Build dependencies + server + WASM
-FROM chef AS rust-builder
-COPY --from=planner /app/recipe.json recipe.json
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo chef cook --release --recipe-path recipe.json
-
-COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --release --bin server \
-    && wasm-pack build wasm --target web --out-dir ../public/wasm --release
-
-# Stage 4: Build Next.js
-FROM oven/bun:${BUN_VERSION} AS js-builder
-WORKDIR /app
-
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+# `dependencies` hold everything `next build` needs; devDependencies (lint, format, protobuf and
+# OpenAPI codegen, ~200 MB) are skipped.
+RUN --mount=type=cache,id=rust-next-bun,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production
+COPY next.config.js postcss.config.mjs tsconfig.json ./
+COPY crates/api/openapi.json ./crates/api/openapi.json
+COPY app ./app
+COPY public ./public
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN bun x next build
 
-COPY . ./
-COPY --from=rust-builder /app/public/wasm ./public/wasm
-
-RUN bun run build
-
-# Stage 5: Minimal non-root runtime
+# ---- Minimal non-root runtime
 FROM debian:trixie-slim
-ARG BUN_VERSION
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system appuser && useradd --system --gid appuser --home /app appuser
+RUN groupadd --system appuser && useradd --system --gid appuser --home /app appuser
 
-COPY --from=js-builder /usr/local/bin/bun /usr/local/bin/bun
+# Bun runs Next.js and the healthcheck; CA roots come from the bun image (no apt-get).
+COPY --from=web /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=web /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -57,12 +109,15 @@ ENV SERVER_PORT=3000
 ENV PORT=3001
 ENV APP_MODE=full
 
-COPY --from=js-builder --chown=appuser:appuser /app/.next/standalone ./
-COPY --from=js-builder --chown=appuser:appuser /app/.next/static ./.next/static
-COPY --from=js-builder --chown=appuser:appuser /app/public ./public
-COPY --from=rust-builder --chown=appuser:appuser /app/target/release/server /app/server
+COPY --from=web --chown=appuser:appuser /app/.next/standalone ./
+COPY --from=web --chown=appuser:appuser /app/.next/static ./.next/static
+COPY --from=web --chown=appuser:appuser /app/public ./public
+COPY --from=wasm --chown=appuser:appuser /out/wasm ./public/wasm
+COPY --from=server --chown=appuser:appuser /usr/local/bin/server /app/server
 
 EXPOSE 3000
+# HTTP/3 (QUIC) when built with CARGO_FEATURES=http3 and run with TLS_CERT/TLS_KEY
+EXPOSE 3000/udp
 
 RUN printf '#!/bin/sh\nset -e\n\nexport HOSTNAME="${FRONTEND_HOST:-127.0.0.1}"\n\nif [ "$APP_MODE" = "api-only" ]; then\n    exec ./server\nfi\n\nbun server.js &\nNEXT_PID=$!\ntrap "kill $NEXT_PID 2>/dev/null; exit" TERM INT\nsleep 1\n./server\nkill $NEXT_PID 2>/dev/null\n' > /app/start.sh \
     && chmod +x /app/start.sh \
@@ -71,6 +126,6 @@ RUN printf '#!/bin/sh\nset -e\n\nexport HOSTNAME="${FRONTEND_HOST:-127.0.0.1}"\n
 USER appuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -fsS http://localhost:3000/api/health || exit 1
+    CMD ["bun", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 CMD ["/app/start.sh"]

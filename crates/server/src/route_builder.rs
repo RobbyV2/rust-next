@@ -1,10 +1,9 @@
-#[cfg(not(feature = "embed-frontend"))]
 use std::sync::Arc;
 
-use anyhow::Context;
 use axum::{
     Router,
     http::{HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware,
     routing::get,
 };
 #[cfg(not(feature = "embed-frontend"))]
@@ -17,7 +16,7 @@ use axum::{
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 #[cfg(not(feature = "embed-frontend"))]
 use hyper_util::rt::TokioExecutor;
-use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
+use rust_next_api::AppState;
 use tower_http::{
     compression::CompressionLayer,
     cors::{AllowOrigin, Any, CorsLayer},
@@ -28,11 +27,10 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use super::client_ip::ClientIpKeyExtractor;
 #[cfg(not(feature = "embed-frontend"))]
 use crate::config::ProxyTarget;
 use crate::config::{AppConfig, CorsPolicy, RuntimeMode};
-use crate::state::AppState;
+use crate::rate_limit::{self, RateLimiter};
 
 #[cfg(not(feature = "embed-frontend"))]
 type ProxyClient = Client<HttpConnector, Body>;
@@ -69,6 +67,17 @@ fn build_cors_layer(policy: &CorsPolicy) -> Option<CorsLayer> {
                 HeaderName::from_static("sec-websocket-key"),
                 HeaderName::from_static("sec-websocket-version"),
                 HeaderName::from_static("sec-websocket-protocol"),
+                // ConnectRPC / gRPC-Web request headers
+                HeaderName::from_static("connect-protocol-version"),
+                HeaderName::from_static("connect-timeout-ms"),
+                HeaderName::from_static("grpc-timeout"),
+                HeaderName::from_static("x-grpc-web"),
+                HeaderName::from_static("x-user-agent"),
+            ])
+            .expose_headers([
+                HeaderName::from_static("grpc-status"),
+                HeaderName::from_static("grpc-message"),
+                HeaderName::from_static("grpc-status-details-bin"),
             ])
     };
 
@@ -90,32 +99,30 @@ fn build_cors_layer(policy: &CorsPolicy) -> Option<CorsLayer> {
 }
 
 pub fn build_router(config: &AppConfig, state: AppState) -> anyhow::Result<Router> {
-    // tower-governor's `per_second` sets the token *replenish interval* to that many
-    // seconds (so `per_second(2)` = one token every 2s = 0.5 req/s). Configure the
-    // interval in milliseconds instead so `rate_limit_per_second` means what it says.
-    let replenish_ms = (1000 / config.rate_limit_per_second).max(1);
-    let key_extractor = ClientIpKeyExtractor::new(config.trusted_proxies.clone());
-    let governor_conf = GovernorConfigBuilder::default()
-        .per_millisecond(replenish_ms)
-        .burst_size(config.rate_limit_burst.get())
-        .key_extractor(key_extractor)
-        .finish()
-        .context("invalid rate limit config")?;
+    let limiter = Arc::new(RateLimiter::new(
+        config.rate_limit_per_second,
+        config.rate_limit_burst,
+        config.trusted_proxies.clone(),
+    ));
 
-    let api_routes = crate::api::routes(config.swagger_ui)
-        .with_state(state)
+    // `/api` (REST + OpenAPI) and `/rpc` (ConnectRPC: Connect, gRPC, gRPC-Web) share the body
+    // limit, timeout and per-client rate limit; the frontend fallback below gets none of them.
+    let router = Router::new()
+        .nest(
+            "/api",
+            rust_next_api::routes(config.swagger_ui).with_state(state),
+        )
+        .nest_service("/rpc", rust_next_api::rpc::service())
         .layer(RequestBodyLimitLayer::new(config.max_body_bytes.get()))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             config.request_timeout,
         ))
-        .layer(GovernorLayer::new(governor_conf));
-
-    let router = Router::new().nest("/api", api_routes);
+        .layer(middleware::from_fn_with_state(limiter, rate_limit::limit));
 
     let router = match &config.mode {
         #[cfg(feature = "embed-frontend")]
-        RuntimeMode::Full { .. } => router.fallback(get(super::embedded::serve_embedded)),
+        RuntimeMode::Full { .. } => router.fallback(get(crate::embedded::serve_embedded)),
         #[cfg(not(feature = "embed-frontend"))]
         RuntimeMode::Full { proxy_target } => {
             let target = Arc::new(proxy_target.clone());
@@ -374,8 +381,8 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+    use crate::client_ip::TrustedProxies;
     use crate::config::LogFormat;
-    use crate::server::client_ip::TrustedProxies;
 
     fn req(method: &str, path: &str, headers: &[(&str, &str)]) -> Request {
         let mut builder = Request::builder().method(method).uri(path);
@@ -401,11 +408,14 @@ mod tests {
             cors: CorsPolicy::Disabled,
             trusted_proxies: TrustedProxies::None,
             log_format: LogFormat::Pretty,
+            log_filter: Default::default(),
             swagger_ui: false,
             rate_limit_per_second: NonZeroU64::new(10).expect("nonzero"),
             rate_limit_burst: NonZeroU32::new(10).expect("nonzero"),
             request_timeout: Duration::from_secs(5),
             max_body_bytes: NonZeroUsize::new(1024 * 1024).expect("nonzero"),
+            #[cfg(feature = "tls")]
+            tls: None,
         }
     }
 
@@ -458,10 +468,30 @@ mod tests {
         );
 
         let ready = app
+            .clone()
             .oneshot(req("GET", "/api/ready", &[]))
             .await
             .expect("ready");
         assert_eq!(ready.status(), StatusCode::OK);
+
+        // ConnectRPC (JSON codec) is served under /rpc behind the same middleware.
+        let mut rpc = Request::builder()
+            .method("POST")
+            .uri("/rpc/rustnext.v1.GreetService/Greet")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"name":" Rust "}"#))
+            .expect("request");
+        rpc.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            12345,
+        )));
+        let res = app.oneshot(rpc).await.expect("rpc");
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().contains_key("x-request-id"));
+        let body = axum::body::to_bytes(res.into_body(), 1024)
+            .await
+            .expect("body");
+        assert_eq!(&body[..], br#"{"message":"Hello, Rust!"}"#);
     }
 
     #[cfg(debug_assertions)]

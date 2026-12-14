@@ -9,39 +9,82 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
+
+# Independent jobs run in parallel; none of them builds Rust code it does not check.
+# The OpenAPI contract is a committed file (crates/api/openapi.json): `rust-test` asserts it
+# matches the handlers and `web` asserts the TypeScript types match it, so no job has to
+# compile the server just to export the spec.
 jobs:
-  rust:
+  rust-lint:
+    name: Rust · fmt + clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
       - uses: Swatinem/rust-cache@v2
 
       - name: Format check
         run: cargo fmt --check --all
 
-      - name: Clippy (debug)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (debug assertions on)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Clippy (release)
-        run: cargo clippy --release --workspace --all-targets -- -D warnings
+      # Lints `cfg(not(debug_assertions))` code. Clippy flags reach only workspace crates, so this
+      # re-checks those few crates instead of every dependency under a second (release) profile.
+      - name: Clippy (debug assertions off)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings -C debug-assertions=off
 
-      - name: Test
-        run: cargo test --workspace
-
-  frontend:
+  rust-test:
+    name: Rust · test + OpenAPI contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
+      - name: Test
+        run: cargo test --locked --workspace
+
+  wasm:
+    name: WASM · build + type drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.1
+
+      - name: Build
+        run: wasm-pack build wasm --target web --out-dir ../public/wasm --dev
+
+      - name: Verify WASM -> TypeScript sync
+        run: diff -u app/lib/wasm.gen.d.ts public/wasm/rust_next_wasm.d.ts
+
+  web:
+    name: Web · format, lint, types, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Format check
+        run: bun run format:check
 
       - name: Lint
         run: bun run lint
@@ -49,29 +92,37 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Format check
-        run: bun run format:check
-
       - name: Unit tests
         run: bun run test:ui
-
-      - name: Build
-        run: bun run build
-
-  interop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
 
       - name: Verify OpenAPI -> TypeScript sync
         run: |
           tmp=$(mktemp)
-          cargo run --quiet --bin export_openapi | bunx openapi-typescript --output "$tmp"
+          bunx openapi-typescript crates/api/openapi.json --output "$tmp"
           diff -u app/lib/api.gen.d.ts "$tmp"
+
+      - name: Build
+        run: bun run build
+
+  proto:
+    name: Protobuf · lint, breaking, codegen drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Install dependencies (buf, protoc-gen-es)
+        run: bun install --frozen-lockfile
+
+      # Lint + format check, and breaking changes against the PR base (or main on push).
+      - name: Lint, format, breaking changes
+        run: |
+          base="${GITHUB_BASE_REF:-main}"
+          git fetch --no-tags --depth=1 origin "+refs/heads/$base:refs/remotes/origin/$base" || true
+          just src proto-check "origin/$base"
+
+      - name: Verify generated Rust + TypeScript code
+        run: just src check-proto-gen

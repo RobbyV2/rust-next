@@ -6,7 +6,7 @@ use axum::{
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
-#[folder = "out/"]
+#[folder = "../../out/"]
 struct FrontendAssets;
 
 fn asset_response(path: &str, status: StatusCode) -> Option<Response> {
@@ -32,7 +32,7 @@ fn asset_response(path: &str, status: StatusCode) -> Option<Response> {
 }
 
 /// Serves Next.js static export files embedded inside the Rust binary.
-pub(super) async fn serve_embedded(req: Request) -> Response {
+pub(crate) async fn serve_embedded(req: Request) -> Response {
     let trimmed = req.uri().path().trim_start_matches('/');
 
     // 1. Exact file match (e.g. `_next/static/...`, `wasm/rust_next_wasm_bg.wasm`)

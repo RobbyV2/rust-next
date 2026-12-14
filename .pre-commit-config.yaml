@@ -1,4 +1,37 @@
+# `pre-commit install` sets up both stages: fast, file-scoped checks on commit; the full
+# test suite and generated-file drift checks on push (what CI would reject anyway).
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+# Generated, committed files are only ever rewritten by `just src gen`, never by formatters/fixers.
+exclude: '^(crates/proto/src/gen/|app/lib/proto/|crates/api/openapi\.json$|app/lib/[^/]+\.gen\.d\.ts$)'
+
 repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ['--maxkb=1024']
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: check-yaml
+      - id: check-json
+        exclude: '^bun\.lock$' # JSONC (trailing commas)
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: ['--markdown-linebreak-ext=md']
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+
+  # GitHub Actions workflows against their JSON schema
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-github-workflows
+
   - repo: local
     hooks:
       # Block committing local env files or private keys
@@ -17,20 +50,12 @@ repos:
         types: [rust]
         pass_filenames: true
 
-      # Rust workspace linting
+      # Rust linting, with and without debug assertions (release-only code)
       - id: cargo-clippy
         name: cargo clippy
-        entry: cargo clippy --workspace --all-targets -- -D warnings
+        entry: just src clippy
         language: system
         types: [rust]
-        pass_filenames: false
-
-      # Keep OpenAPI -> TypeScript types in sync when Rust API files change
-      - id: openapi-ts-sync
-        name: sync OpenAPI TypeScript types
-        entry: bun run gen:api
-        language: system
-        files: '^src/api/.*\.rs$'
         pass_filenames: false
 
       # TOML formatting
@@ -39,6 +64,42 @@ repos:
         entry: taplo fmt
         language: system
         types: [toml]
+        pass_filenames: false
+
+      # Keep OpenAPI contract + TypeScript types in sync when the API or shared types change
+      - id: openapi-ts-sync
+        name: sync OpenAPI contract + TypeScript types
+        entry: bun run gen:api
+        language: system
+        files: '^crates/(api|shared)/src/.*\.rs$'
+        pass_filenames: false
+
+      # Keep WASM TypeScript definitions in sync when WASM exports or shared types change
+      - id: wasm-ts-sync
+        name: sync WASM TypeScript types
+        entry: just src build-wasm-dev
+        language: system
+        files: '^(wasm/|crates/shared/)'
+        pass_filenames: false
+
+      # Protobuf: format, lint, and regenerate the committed Rust + TypeScript code
+      - id: buf-format
+        name: buf format
+        entry: bunx buf format --write
+        language: system
+        files: '\.proto$'
+        pass_filenames: false
+      - id: buf-lint
+        name: buf lint
+        entry: bunx buf lint
+        language: system
+        files: '\.proto$'
+        pass_filenames: false
+      - id: proto-gen
+        name: regenerate protobuf code
+        entry: just src gen-proto
+        language: system
+        files: '(\.proto|^buf\.(gen\.)?yaml)$'
         pass_filenames: false
 
       # TypeScript typecheck
@@ -63,7 +124,6 @@ repos:
         entry: bunx prettier --write
         language: system
         types_or: [javascript, jsx, ts, tsx, json, markdown]
-        exclude: '^app/lib/.*\.gen\.d\.ts$'
         pass_filenames: true
 
       # Fast frontend unit tests
@@ -73,3 +133,29 @@ repos:
         language: system
         files: '^app/.*\.(ts|tsx)$'
         pass_filenames: false
+
+      # --- pre-push: the slower checks CI runs ---
+
+      - id: rust-test
+        name: cargo test (incl. OpenAPI contract)
+        entry: cargo test --workspace
+        language: system
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: check-gen
+        name: generated files are up to date (protobuf, OpenAPI, WASM)
+        entry: just src check-gen
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: proto-breaking
+        name: buf breaking vs main
+        entry: just src proto-check
+        language: system
+        files: '\.proto$'
+        pass_filenames: false
+        stages: [pre-push]

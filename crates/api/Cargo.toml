@@ -1,0 +1,22 @@
+[package]
+name = "rust-next-api"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# HTTP handlers, DTOs, the OpenAPI contract, ConnectRPC services and the plug-and-play ports.
+# Deliberately free of server plumbing (proxy, rate limiting, CLI, logging setup) so it
+# compiles in parallel with those dependencies and `export_openapi` builds quickly.
+
+[dependencies]
+rust-next-proto.workspace = true
+rust-next-shared = { workspace = true, features = ["openapi"] }
+axum.workspace = true
+connectrpc.workspace = true
+serde.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

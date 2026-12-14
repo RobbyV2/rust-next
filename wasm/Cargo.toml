@@ -1,25 +1,20 @@
 [package]
 name = "rust-next-wasm"
-version = "0.1.0"
-edition = "2024"
+description = "Browser WASM module sharing domain logic with the Rust API"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# Kept to wasm-bindgen alone: `js-sys`/`web-sys` (directly or via `console_log`) put
+# ~7s of compilation on the critical path of every cold WASM build. Add them back only
+# with the specific `web-sys` features you call.
 [dependencies]
-rust-next-shared = { path = "../crates/shared" }
-wasm-bindgen = "0.2"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-  "Document",
-  "Window",
-  "Element",
-  "HtmlCanvasElement",
-  "console",
-] }
-console_error_panic_hook = "0.1"
-console_log = "1.1"
-log = "0.4"
+rust-next-shared.workspace = true
+console_error_panic_hook.workspace = true
+wasm-bindgen.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
